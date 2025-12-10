@@ -3,7 +3,7 @@
  * Plugin Name:       Tagbox Widget
  * Plugin URI:        https://taggbox.com/widget/
  * Description:       Display your social media content with the Tagbox Wordpress plugin - including hashtags and user content - in a beautiful and richly interactive view.
- * Version:           3.4.1
+ * Version:           3.4.2
  * Author:            Tagbox
  * Author URI:        https://taggbox.com/widget/
  */
@@ -14,7 +14,7 @@ if (!defined('WPINC')) {
 
 // Define plugin constants.
 if (!defined('TAGGBOX_PLUGIN_VERSION')) {
-    define('TAGGBOX_PLUGIN_VERSION', '3.4.1');
+    define('TAGGBOX_PLUGIN_VERSION', '3.4.2');
 }
 if (!defined('TAGGBOX_PLUGIN_DIR_PATH')) {
     define('TAGGBOX_PLUGIN_DIR_PATH', plugin_dir_path(__FILE__));
@@ -37,6 +37,56 @@ if (!defined('TAGGBOX_PLUGIN_SOCIAL_LOGIN_CALL_BACK_URL')) {
 
 // Include helper file.
 include_once TAGGBOX_PLUGIN_DIR_PATH . 'helper/helper.php';
+
+/**
+ * Get the table prefix for Taggbox tables.
+ * Uses WordPress table prefix, but maintains backward compatibility
+ * for existing installations that may have used 'wp_' prefix.
+ *
+ * @return string Table prefix to use.
+ */
+function ___taggbox_get_table_prefix() {
+    global $wpdb;
+    static $prefix = null;
+
+    // Cache the prefix to avoid repeated checks.
+    if ($prefix !== null) {
+        return $prefix;
+    }
+
+    $current_prefix = $wpdb->prefix;
+    $legacy_prefix  = 'wp_';
+
+    // If current prefix is 'wp_', use it (backward compatibility).
+    if ($current_prefix === $legacy_prefix) {
+        $prefix = $current_prefix;
+        return $prefix;
+    }
+
+    // Check if legacy tables exist (for existing installations).
+    $legacy_table = $legacy_prefix . 'taggbox_user';
+    $table_exists  = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $legacy_table));
+
+    // If legacy tables exist, use legacy prefix for backward compatibility.
+    if ($table_exists) {
+        $prefix = $legacy_prefix;
+        return $prefix;
+    }
+
+    // Otherwise, use current WordPress prefix.
+    $prefix = $current_prefix;
+    return $prefix;
+}
+
+/**
+ * Get table name with proper prefix.
+ *
+ * @param string $table_name Table name without prefix (e.g., 'taggbox_user').
+ * @return string Full table name with prefix.
+ */
+function ___taggbox_get_table_name($table_name) {
+    return ___taggbox_get_table_prefix() . $table_name;
+}
 
 /**
  * Add settings link to plugin actions.
@@ -404,10 +454,12 @@ function ___taggbox_login($response) {
     $return = false;
     $user   = ___taggbox_user($response->emailId);
 
+    $table_name = ___taggbox_get_table_name('taggbox_user');
+
     if (empty($user->email)) {
         if ($wpdb->query(
             $wpdb->prepare(
-                "INSERT INTO wp_taggbox_user (userId, name, email, accessToken, isLogin) VALUES (%d, %s, %s, %s, %s)",
+                "INSERT INTO {$table_name} (userId, name, email, accessToken, isLogin) VALUES (%d, %s, %s, %s, %s)",
                 $response->user_id,
                 $response->name,
                 $response->emailId,
@@ -420,7 +472,7 @@ function ___taggbox_login($response) {
     } else {
         if ($wpdb->query(
             $wpdb->prepare(
-                "UPDATE wp_taggbox_user SET userId = %d, name = %s, email = %s, accessToken = %s, isLogin = %s WHERE email = %s",
+                "UPDATE {$table_name} SET userId = %d, name = %s, email = %s, accessToken = %s, isLogin = %s WHERE email = %s",
                 $response->user_id,
                 $response->name,
                 $response->emailId,
@@ -459,7 +511,8 @@ function ___taggbox_logout() {
     global $wpdb;
     $return = false;
 
-    if ($wpdb->query($wpdb->prepare("UPDATE wp_taggbox_user SET isLogin = %s WHERE isLogin = %s", 'no', 'yes'))) {
+    $table_name = ___taggbox_get_table_name('taggbox_user');
+    if ($wpdb->query($wpdb->prepare("UPDATE {$table_name} SET isLogin = %s WHERE isLogin = %s", 'no', 'yes'))) {
         $return = true;
     }
 
@@ -476,10 +529,11 @@ function ___taggbox_user($email = null) {
     $user = '';
     global $wpdb;
 
+    $table_name = ___taggbox_get_table_name('taggbox_user');
     if ($email === null) {
-        $user = $wpdb->get_results($wpdb->prepare("SELECT * FROM wp_taggbox_user WHERE (isLogin = '%s')", 'yes'));
+        $user = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$table_name} WHERE (isLogin = '%s')", 'yes'));
     } else {
-        $user = $wpdb->get_results($wpdb->prepare("SELECT * FROM wp_taggbox_user WHERE (email = '%s')", $email));
+        $user = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$table_name} WHERE (email = '%s')", $email));
     }
 
     $user = (!empty($user)) ? $user[0] : '';
@@ -495,7 +549,8 @@ function ___taggbox_user($email = null) {
  */
 function ___taggbox_collaborator($userId) {
     global $wpdb;
-    return $wpdb->get_results($wpdb->prepare("SELECT * FROM wp_taggbox_collaborator WHERE (userId = '%d')", $userId));
+    $table_name = ___taggbox_get_table_name('taggbox_collaborator');
+    return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$table_name} WHERE (userId = '%d')", $userId));
 }
 
 /**
@@ -525,17 +580,20 @@ function ___taggbox_manage_collaborator($collaboratorList, $userId) {
         $prevCollaboratorListIds = array();
     }
 
+    $collaborator_table = ___taggbox_get_table_name('taggbox_collaborator');
+    $widget_table       = ___taggbox_get_table_name('taggbox_widget');
+
     // Delete removed collaborators.
     if (count($prevCollaboratorListIds)) {
         foreach ($prevCollaboratorListIds as $delId) {
             if ($wpdb->query(
                 $wpdb->prepare(
-                    "DELETE FROM wp_taggbox_collaborator WHERE collaboratorId = %d AND userId = %d",
+                    "DELETE FROM {$collaborator_table} WHERE collaboratorId = %d AND userId = %d",
                     $delId,
                     $userId
                 )
             )) {
-                $wpdb->query($wpdb->prepare("DELETE FROM wp_taggbox_widget WHERE userId = %d", $delId));
+                $wpdb->query($wpdb->prepare("DELETE FROM {$widget_table} WHERE userId = %d", $delId));
             }
         }
     }
@@ -546,7 +604,7 @@ function ___taggbox_manage_collaborator($collaboratorList, $userId) {
             // Insert.
             $wpdb->query(
                 $wpdb->prepare(
-                    "INSERT INTO wp_taggbox_collaborator (userId, collaboratorId, name) VALUES (%d, %d, %s)",
+                    "INSERT INTO {$collaborator_table} (userId, collaboratorId, name) VALUES (%d, %d, %s)",
                     $userId,
                     $collaboratorList[$key]['id'],
                     $collaboratorList[$key]['name']
@@ -556,7 +614,7 @@ function ___taggbox_manage_collaborator($collaboratorList, $userId) {
             // Update.
             $wpdb->query(
                 $wpdb->prepare(
-                    "UPDATE wp_taggbox_collaborator SET userId = %d, name = %s WHERE collaboratorId = %d AND userId = %d",
+                    "UPDATE {$collaborator_table} SET userId = %d, name = %s WHERE collaboratorId = %d AND userId = %d",
                     $userId,
                     $collaboratorList[$key]['name'],
                     $collaborator['id'],
@@ -577,7 +635,8 @@ function ___taggbox_manage_collaborator($collaboratorList, $userId) {
  */
 function ___taggbox_widget($userId) {
     global $wpdb;
-    return $wpdb->get_results($wpdb->prepare("SELECT * FROM wp_taggbox_widget WHERE(userId = '%s')", $userId));
+    $table_name = ___taggbox_get_table_name('taggbox_widget');
+    return $wpdb->get_results($wpdb->prepare("SELECT * FROM {$table_name} WHERE(userId = '%s')", $userId));
 }
 
 /**
@@ -587,7 +646,8 @@ function ___taggbox_widget($userId) {
  */
 function ___taggbox_active_widget_user() {
     global $wpdb;
-    $activeUsers = $wpdb->get_results("SELECT * FROM wp_taggbox_active_widget_user");
+    $table_name  = ___taggbox_get_table_name('taggbox_active_widget_user');
+    $activeUsers = $wpdb->get_results("SELECT * FROM {$table_name}");
     return empty($activeUsers) ? 0 : $activeUsers[0]->userId;
 }
 
@@ -605,12 +665,13 @@ function ___taggbox_manage_active_widgets_user($userId) {
     if ($activeWidgetUserId === $userId) {
         $return = true;
     } else {
+        $table_name = ___taggbox_get_table_name('taggbox_active_widget_user');
         if ($activeWidgetUserId === '') {
-            if ($wpdb->query($wpdb->prepare("INSERT INTO wp_taggbox_active_widget_user (userId) VALUES (%d)", $userId))) {
+            if ($wpdb->query($wpdb->prepare("INSERT INTO {$table_name} (userId) VALUES (%d)", $userId))) {
                 $return = true;
             }
         } else {
-            if ($wpdb->query($wpdb->prepare("UPDATE wp_taggbox_active_widget_user SET userId = %d WHERE id = %d", $userId, 1))) {
+            if ($wpdb->query($wpdb->prepare("UPDATE {$table_name} SET userId = %d WHERE id = %d", $userId, 1))) {
                 $return = true;
             }
         }
@@ -661,12 +722,14 @@ function ___taggbox_manage_widget($userEmailId, $collaboratorId = null) {
                 $prevWidgetListIds = array();
             }
 
+            $widget_table = ___taggbox_get_table_name('taggbox_widget');
+
             // Delete removed widgets.
             if (count($prevWidgetListIds)) {
                 foreach ($prevWidgetListIds as $delId) {
                     $wpdb->query(
                         $wpdb->prepare(
-                            "DELETE FROM wp_taggbox_widget WHERE widgetId = %d AND userId = %d",
+                            "DELETE FROM {$widget_table} WHERE widgetId = %d AND userId = %d",
                             $delId,
                             $userId
                         )
@@ -680,7 +743,7 @@ function ___taggbox_manage_widget($userEmailId, $collaboratorId = null) {
                     // Insert.
                     $wpdb->query(
                         $wpdb->prepare(
-                            "INSERT INTO wp_taggbox_widget (userId, widgetId, name, widgetUrl, feedCount, networkCount, status) VALUES (%d, %d, %s, %s, %d, %d, %d)",
+                            "INSERT INTO {$widget_table} (userId, widgetId, name, widgetUrl, feedCount, networkCount, status) VALUES (%d, %d, %s, %s, %d, %d, %d)",
                             $userId,
                             $widgetList[$key]['id'],
                             $widgetList[$key]['name'],
@@ -694,7 +757,7 @@ function ___taggbox_manage_widget($userEmailId, $collaboratorId = null) {
                     // Update.
                     $wpdb->query(
                         $wpdb->prepare(
-                            "UPDATE wp_taggbox_widget SET userId = %d, name = %s, widgetUrl = %s, feedCount = %d, networkCount = %d, status = %d WHERE widgetId = %d",
+                            "UPDATE {$widget_table} SET userId = %d, name = %s, widgetUrl = %s, feedCount = %d, networkCount = %d, status = %d WHERE widgetId = %d",
                             $userId,
                             $widgetList[$key]['name'],
                             $widgetList[$key]['url'],
@@ -719,8 +782,11 @@ function ___taggbox_create_database_table_for_plugin() {
     global $wpdb;
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
+    // Determine which prefix to use (with backward compatibility).
+    $prefix = ___taggbox_get_table_prefix();
+
     $wpdb->query(
-        "CREATE TABLE IF NOT EXISTS `wp_taggbox_user` (
+        "CREATE TABLE IF NOT EXISTS `{$prefix}taggbox_user` (
             `id` int(11) NOT NULL AUTO_INCREMENT,
             `userId` varchar(100) NOT NULL,
             `name` varchar(100) NOT NULL,
@@ -732,7 +798,7 @@ function ___taggbox_create_database_table_for_plugin() {
     );
 
     $wpdb->query(
-        "CREATE TABLE IF NOT EXISTS `wp_taggbox_collaborator` (
+        "CREATE TABLE IF NOT EXISTS `{$prefix}taggbox_collaborator` (
             `id` int(11) NOT NULL AUTO_INCREMENT,
             `userId` varchar(100) NOT NULL,
             `collaboratorId` varchar(100) NOT NULL,
@@ -742,7 +808,7 @@ function ___taggbox_create_database_table_for_plugin() {
     );
 
     $wpdb->query(
-        "CREATE TABLE IF NOT EXISTS `wp_taggbox_widget` (
+        "CREATE TABLE IF NOT EXISTS `{$prefix}taggbox_widget` (
             `id` int(11) NOT NULL AUTO_INCREMENT,
             `widgetId` varchar(100) NOT NULL,
             `userId` varchar(100) NOT NULL,
@@ -756,7 +822,7 @@ function ___taggbox_create_database_table_for_plugin() {
     );
 
     $wpdb->query(
-        "CREATE TABLE IF NOT EXISTS `wp_taggbox_active_widget_user` (
+        "CREATE TABLE IF NOT EXISTS `{$prefix}taggbox_active_widget_user` (
             `id` int(11) NOT NULL AUTO_INCREMENT,
             `userId` varchar(100) NOT NULL,
             PRIMARY KEY(`id`)
@@ -770,10 +836,11 @@ register_activation_hook(__FILE__, '___taggbox_create_database_table_for_plugin'
  */
 function ___taggbox_drop_database_tables_for_plugin() {
     global $wpdb;
-    $wpdb->query("DROP table IF EXISTS wp_taggbox_user");
-    $wpdb->query("DROP table IF EXISTS wp_taggbox_collaborator");
-    $wpdb->query("DROP table IF EXISTS wp_taggbox_widget");
-    $wpdb->query("DROP table IF EXISTS wp_taggbox_active_widget_user");
+    $prefix = ___taggbox_get_table_prefix();
+    $wpdb->query("DROP table IF EXISTS {$prefix}taggbox_user");
+    $wpdb->query("DROP table IF EXISTS {$prefix}taggbox_collaborator");
+    $wpdb->query("DROP table IF EXISTS {$prefix}taggbox_widget");
+    $wpdb->query("DROP table IF EXISTS {$prefix}taggbox_active_widget_user");
 }
 register_uninstall_hook(__FILE__, '___taggbox_drop_database_tables_for_plugin');
 register_deactivation_hook(__FILE__, '___taggbox_drop_database_tables_for_plugin');

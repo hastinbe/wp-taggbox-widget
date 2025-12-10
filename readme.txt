@@ -5,7 +5,7 @@ Tags: Facebook Widget, Instagram Widget, Social Media Aggregator, Social Media F
 Requires PHP: 5.6
 Requires at least: 5.1
 Tested up to: 6.6
-Stable tag: 3.4.1
+Stable tag: 3.4.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -169,6 +169,12 @@ Yes, Tagbox is compatible with all CMS platforms including Elementor and Woocomm
 7. **Login or Signup** for a Tagbox account.
 
 == Changelog ==
+
+= 3.4.2 =
+* Feature: Added support for custom WordPress table prefixes
+* Improved database table handling with backward compatibility
+* Plugin now honors WordPress table prefix configuration
+* Maintains compatibility with existing installations using 'wp_' prefix
 
 = 3.4.1 =
 * Security: Fixed PHP Object Injection vulnerability (CVE-2023-52225)
